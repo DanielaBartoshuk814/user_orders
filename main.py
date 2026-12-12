@@ -1,4 +1,4 @@
-""" Запуск програми з командного рядка."""
+"""Запуск програми з командного рядка."""
 
 import argparse
 import json
@@ -6,8 +6,6 @@ import sys
 
 from data_io import load_catalog, load_order, validate_catalog, validate_order
 
-
-# Перегляд каталогу і перевірка даних працюють навіть без модуля учасника 4.
 try:
     from assembly import assemble_order, format_result
 except ModuleNotFoundError:
@@ -28,10 +26,17 @@ def parse_args(argv=None):
     source.add_argument("--order", metavar="PATH", help="замовлення у файлі JSON")
     parser.add_argument("--add", nargs="*", metavar="C", help="бажані деталі")
     parser.add_argument("--without", nargs="*", metavar="C", help="заборонені деталі")
-    parser.add_argument("--algorithm", choices=["tarjan", "kosaraju"], default="tarjan",
-                        help="алгоритм пошуку компонент зв'язності (типово tarjan)")
+    parser.add_argument(
+        "--algorithm",
+        choices=["tarjan", "kosaraju"],
+        default="tarjan",
+        help="алгоритм пошуку компонент зв'язності (типово tarjan)",
+    )
     parser.add_argument("--list", action="store_true", help="показати моделі та деталі")
     parser.add_argument("--json", action="store_true", help="вивести результат у JSON")
+    parser.add_argument(
+        "--gui", action="store_true", help="відкрити графічний інтерфейс"
+    )
 
     args = parser.parse_args(argv)
     if args.order is not None and (args.add is not None or args.without is not None):
@@ -59,7 +64,9 @@ def get_order(args):
         except (OSError, ValueError) as error:
             raise ValueError(f"помилка у файлі замовлення: {error}") from error
     if args.product is None:
-        raise ValueError("вкажіть --product або --order, для перегляду моделей — --list")
+        raise ValueError(
+            "вкажіть --product або --order, для перегляду моделей — --list"
+        )
     return args.product, args.add, args.without
 
 
@@ -86,6 +93,19 @@ def main(argv=None):
                 print_catalog(catalog)
             return 0
 
+        if args.gui:
+            if not catalog["products"]:
+                raise ValueError("у каталозі немає моделей для графічного інтерфейсу")
+            try:
+                from gui import run_gui
+
+                run_gui(catalog)
+            except ImportError as error:
+                raise ValueError(
+                    "для графічного інтерфейсу потрібен Tkinter"
+                ) from error
+            return 0
+
         product, wanted, forbidden = get_order(args)
     except ValueError as error:
         print_errors([str(error)])
@@ -97,8 +117,11 @@ def main(argv=None):
         return 2
 
     if assemble_order is None:
-        print("Вхідні дані коректні. Для перевірки збірки потрібен модуль "
-              "assembly.py зі своїми залежностями.", file=sys.stderr)
+        print(
+            "Вхідні дані коректні. Для перевірки збірки потрібен модуль "
+            "assembly.py зі своїми залежностями.",
+            file=sys.stderr,
+        )
         return 2
 
     result = assemble_order(catalog, product, wanted, forbidden, args.algorithm)
