@@ -1,1 +1,113 @@
-print("Hello world")
+""" Запуск програми з командного рядка."""
+
+import argparse
+import json
+import sys
+
+from data_io import load_catalog, load_order, validate_catalog, validate_order
+
+
+# Перегляд каталогу і перевірка даних працюють навіть без модуля учасника 4.
+try:
+    from assembly import assemble_order, format_result
+except ModuleNotFoundError:
+    assemble_order = None
+    format_result = None
+
+
+def parse_args(argv=None):
+    """Читає аргументи з термінала або зі списку, переданого в тесті."""
+    parser = argparse.ArgumentParser(
+        prog="main.py",
+        description="Перевіряє, чи можна зібрати замовлення кавоварки за правилами 2-SAT.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--data", required=True, metavar="PATH", help="каталог JSON")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--product", metavar="NAME", help="назва моделі")
+    source.add_argument("--order", metavar="PATH", help="замовлення у файлі JSON")
+    parser.add_argument("--add", nargs="*", metavar="C", help="бажані деталі")
+    parser.add_argument("--without", nargs="*", metavar="C", help="заборонені деталі")
+    parser.add_argument("--algorithm", choices=["tarjan", "kosaraju"], default="tarjan",
+                        help="алгоритм пошуку компонент зв'язності (типово tarjan)")
+    parser.add_argument("--list", action="store_true", help="показати моделі та деталі")
+    parser.add_argument("--json", action="store_true", help="вивести результат у JSON")
+
+    args = parser.parse_args(argv)
+    if args.order is not None and (args.add is not None or args.without is not None):
+        parser.error("для --order вкажіть add і without у самому файлі")
+    args.add = args.add or []
+    args.without = args.without or []
+    return args
+
+
+def print_catalog(catalog):
+    """Друкує кожну модель та її додаткові деталі окремим рядком."""
+    for name, product in catalog["products"].items():
+        print(name + ": " + ", ".join(product["components"]))
+
+
+def get_order(args):
+    """Бере замовлення з файлу або з аргументів командного рядка."""
+    if args.order is not None:
+        try:
+            return load_order(args.order)
+        except KeyError as error:
+            raise ValueError('у замовленні немає поля "product"') from error
+        except FileNotFoundError as error:
+            raise ValueError(f"файл {args.order} не знайдено") from error
+        except (OSError, ValueError) as error:
+            raise ValueError(f"помилка у файлі замовлення: {error}") from error
+    if args.product is None:
+        raise ValueError("вкажіть --product або --order, для перегляду моделей — --list")
+    return args.product, args.add, args.without
+
+
+def print_errors(errors):
+    """Друкує всі знайдені помилки у стандартний потік помилок."""
+    for message in errors:
+        print(f"Помилка: {message}", file=sys.stderr)
+
+
+def main(argv=None):
+    """Повертає 0 для успіху, 1 для суперечності або 2 для помилки вводу."""
+    args = parse_args(argv)
+    try:
+        catalog = load_catalog(args.data)
+        errors = validate_catalog(catalog)
+        if errors:
+            print_errors(errors)
+            return 2
+
+        if args.list:
+            if args.json:
+                print(json.dumps(catalog, ensure_ascii=False, indent=2))
+            else:
+                print_catalog(catalog)
+            return 0
+
+        product, wanted, forbidden = get_order(args)
+    except ValueError as error:
+        print_errors([str(error)])
+        return 2
+
+    errors = validate_order(catalog, product, wanted, forbidden)
+    if errors:
+        print_errors(errors)
+        return 2
+
+    if assemble_order is None:
+        print("Вхідні дані коректні. Для перевірки збірки потрібен модуль "
+              "assembly.py зі своїми залежностями.", file=sys.stderr)
+        return 2
+
+    result = assemble_order(catalog, product, wanted, forbidden, args.algorithm)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_result(result))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
