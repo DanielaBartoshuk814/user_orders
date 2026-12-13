@@ -4,13 +4,10 @@ import argparse
 import json
 import sys
 
+from assembly import assemble_order, format_result
 from data_io import load_catalog, load_order, validate_catalog, validate_order
-
-try:
-    from assembly import assemble_order, format_result
-except ModuleNotFoundError:
-    assemble_order = None
-    format_result = None
+from encoding import build_clauses, make_index
+from graph import build_implication_graph, graph_to_dot
 
 
 def parse_args(argv=None):
@@ -36,6 +33,10 @@ def parse_args(argv=None):
     parser.add_argument("--json", action="store_true", help="вивести результат у JSON")
     parser.add_argument(
         "--gui", action="store_true", help="відкрити графічний інтерфейс"
+    )
+    parser.add_argument(
+        "--dot", metavar="PATH",
+        help="зберегти граф імплікацій замовлення у форматі Graphviz (.dot)",
     )
 
     args = parser.parse_args(argv)
@@ -68,6 +69,17 @@ def get_order(args):
             "вкажіть --product або --order, для перегляду моделей — --list"
         )
     return args.product, args.add, args.without
+
+
+def export_dot(catalog, product, wanted, forbidden, path):
+    """Будує граф імплікацій замовлення і зберігає його у файл .dot."""
+    description = catalog["products"][product]
+    names = description["components"]
+    clauses = build_clauses(description, make_index(names),
+                            list(dict.fromkeys(wanted)), list(dict.fromkeys(forbidden)))
+    graph, _ = build_implication_graph(len(names), clauses)
+    with open(path, "w", encoding="utf-8") as file:
+        file.write(graph_to_dot(graph, names) + "\n")
 
 
 def print_errors(errors):
@@ -116,13 +128,12 @@ def main(argv=None):
         print_errors(errors)
         return 2
 
-    if assemble_order is None:
-        print(
-            "Вхідні дані коректні. Для перевірки збірки потрібен модуль "
-            "assembly.py зі своїми залежностями.",
-            file=sys.stderr,
-        )
-        return 2
+    if args.dot is not None:
+        try:
+            export_dot(catalog, product, wanted, forbidden, args.dot)
+        except OSError as error:
+            print_errors([f"не вдалося записати {args.dot}"])
+            return 2
 
     result = assemble_order(catalog, product, wanted, forbidden, args.algorithm)
     if args.json:

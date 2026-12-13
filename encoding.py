@@ -33,7 +33,7 @@ def literal_name(literal, names):
     name = names[var_of(literal)]
     return name if literal % 2 == 0 else f"НЕ {name}"
 
-def build_clauses(product, index, wanted, forbidden) -> tuple[int, int, str]:
+def build_clauses(product, index, wanted, forbidden) -> list[tuple[int, int, str]]:
     """
     створення окремих диз'юнктів беручи правила product (залежності для кожної
     деталі, її несумісності, та правила по типу 'принаймні одне з двох має бути'
@@ -50,13 +50,13 @@ def build_clauses(product, index, wanted, forbidden) -> tuple[int, int, str]:
                 clauses.append((negative(index[comp]), positive(index[dep]),
                  f"{comp} потребує {dep}"))
     for a, b in product.get("conflicts", []):
-        clauses.append((negative(index[a]), negative(index[b]), f"{a} несумісна з {b}"))
+        clauses.append((negative(index[a]), negative(index[b]), f"несумісні: {a} і {b}"))
     for a, b in product.get("at_least_one", []):
-        clauses.append((positive(index[a]), positive(index[b]), f"принаймі одна з {a}, {b}"))
+        clauses.append((positive(index[a]), positive(index[b]), f"потрібна принаймні одна з: {a}, {b}"))
     for comp in wanted:
         literal = positive(index[comp])
-        clauses.append((literal, literal, f"замовлено деталь {comp}"))
+        clauses.append((literal, literal, f"клієнт замовив {comp}"))
     for comp in forbidden:
         literal = negative(index[comp])
-        clauses.append((literal, literal, f"вилучено деталь {comp}"))
+        clauses.append((literal, literal, f"клієнт відмовився від {comp}"))
     return clauses

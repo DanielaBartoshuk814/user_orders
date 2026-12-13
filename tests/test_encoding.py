@@ -31,3 +31,13 @@ def test_transpose_twice_is_identity():
     graph = [[1, 2], [2], [0], []]
     back = transpose(transpose(graph))
     assert [sorted(x) for x in graph] == [sorted(x) for x in back]
+
+
+def test_graph_to_dot_is_valid_digraph():
+    from graph import graph_to_dot
+    names = ["a", 'b "pro"']
+    graph = [[2], [], [], [1]]                 # a -> b, НЕ b -> НЕ a
+    text = graph_to_dot(graph, names)
+    assert text.startswith("digraph implications {") and text.endswith("}")
+    assert '"a" -> "b \\"pro\\"";' in text
+    assert '"НЕ b \\"pro\\"" -> "НЕ a";' in text
