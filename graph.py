@@ -35,13 +35,24 @@ def graph_to_dot(graph, names):
     що дозволяє візуалізувати його перетворивши у зображення
     завдяки graphviz
     """
-    def quoted(literal):
-        name = literal_name(literal, names).replace('"', '\\"')
-        return f'"{name}"'
+    labels = []
+    for i in range(len(graph)):
+        name = literal_name(i, names).replace('\\', '\\\\').replace('"', '\\"')
+        labels.append('"' + name.replace('\n', '\\n').replace('\r', '\\r') + '"')
 
     lines = ["digraph implications {"]
+    nodes = labels
+    # наприклад, деталь notA може мати таку ж назву, як заперечення А.
+    if len(set(labels)) != len(labels):
+        nodes = [f"v{i}" for i in range(len(graph))]
+        for i in range(len(graph)):
+            lines.append(f"    {nodes[i]} [label={labels[i]}];")
+    else:
+        for name in labels:
+            lines.append(f"    {name};")
+
     for u in range(len(graph)):
         for v in graph[u]:
-            lines.append(f"    {quoted(u)} -> {quoted(v)};")
+            lines.append(f"    {nodes[u]} -> {nodes[v]};")
     lines.append("}")
     return "\n".join(lines)

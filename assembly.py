@@ -4,6 +4,7 @@ from collections import deque
 
 from encoding import build_clauses, make_index, negative, positive, literal_name
 from graph import build_implication_graph
+from suggestions import format_suggestions, suggest_changes
 from two_sat import conflicting_variables, solve_2sat
 
 
@@ -102,7 +103,7 @@ def explain_conflict(var, graph, edge_reason, names):
     return lines
 
 
-def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan"):
+def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan", *, suggest=False):
     """Поєднує каталог, 2-SAT та пояснення у спільний словник результату."""
     product = catalog["products"][product_name]
     names = product["components"]
@@ -118,9 +119,10 @@ def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan")
               "requested": requested, "added": [], "explanation": []}
     if assignment is None:
         bad_variables = conflicting_variables(len(names), component)
-        requested_bad = [index[part] for part in requested
-                         if index[part] in bad_variables]
-        bad = requested_bad[0] if requested_bad else bad_variables[0]
+        bad_set = set(bad_variables)
+        bad = next((index[p] for p in requested if index[p] in bad_set), bad_variables[0])
+        if suggest:
+            result["suggestions"] = suggest_changes(product, index, requested, excluded, algorithm)
         result["explanation"] = explain_conflict(bad, graph, edge_reason, names)
         return result
 
@@ -143,6 +145,9 @@ def format_result(result):
     lines = [f"Товар: {result['product']}"]
     if not result["ok"]:
         lines.append("Замовлення НЕМОЖЛИВО зібрати.")
+        if "suggestions" in result:
+            lines.extend(format_suggestions(result["suggestions"]))
+            lines.append("")
         lines.extend(result["explanation"])
         return "\n".join(lines)
 
