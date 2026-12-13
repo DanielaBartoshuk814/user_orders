@@ -142,15 +142,15 @@ def format_result(result):
     """Форматує спільний результат для командного рядка та графічного вікна."""
     lines = [f"Товар: {result['product']}"]
     if not result["ok"]:
-        lines.append("✗ Замовлення зібрати неможливо.")
+        lines.append("Замовлення НЕМОЖЛИВО зібрати.")
         lines.extend(result["explanation"])
         return "\n".join(lines)
 
-    lines.append("✓ Замовлення можна зібрати.")
+    lines.append("Замовлення МОЖНА зібрати.")
     lines.append(f"Замовлено клієнтом ({len(result['requested'])}):")
-    lines.extend(f"  • {part}" for part in result["requested"])
+    lines.extend(f"  + {part}" for part in result["requested"])
     lines.append(f"Додано через залежності ({len(result['added'])}):")
-    lines.extend(f"  • {part} — {reason}" for part, reason in result["added"])
+    lines.extend(f"  + {part} - {reason}" for part, reason in result["added"])
     total = len(result["requested"]) + len(result["added"])
     lines.append(f"Усього деталей до встановлення: {total}")
     return "\n".join(lines)
