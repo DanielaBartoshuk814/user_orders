@@ -17,7 +17,7 @@ def parse_args(argv=None):
         description="Перевіряє, чи можна зібрати замовлення кавоварки за правилами 2-SAT.",
         allow_abbrev=False,
     )
-    parser.add_argument("--data", required=True, metavar="PATH", help="каталог JSON")
+    parser.add_argument("--data", required=True, metavar="PATH", help="каталог товарів в форматі JSON")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--product", metavar="NAME", help="назва моделі")
     source.add_argument("--order", metavar="PATH", help="замовлення у файлі JSON")
