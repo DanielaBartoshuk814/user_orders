@@ -80,7 +80,7 @@ def bfs_path(graph, start, goal):
     return list(reversed(path))
 
 
-def explain_conflict(var, graph, edge_reason, names):
+def explain_conflict(var, graph, edge_reason, names, paths=None):
     """Показує два ланцюжки правил між деталлю та її запереченням."""
     positive_literal = positive(var)
     negative_literal = negative(var)
@@ -93,6 +93,8 @@ def explain_conflict(var, graph, edge_reason, names):
         lines.append(heading)
         path = bfs_path(graph, start, goal)
         if path:
+            if paths is not None:
+                paths.append(path)
             for source, target in zip(path, path[1:]):
                 reason = edge_reason.get((source, target), "виконується правило каталогу")
                 lines.append(
@@ -103,7 +105,8 @@ def explain_conflict(var, graph, edge_reason, names):
     return lines
 
 
-def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan", *, suggest=False):
+def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan", *,
+                   suggest=False, with_paths=False):
     """Поєднує каталог, 2-SAT та пояснення у спільний словник результату."""
     product = catalog["products"][product_name]
     names = product["components"]
@@ -123,7 +126,23 @@ def assemble_order(catalog, product_name, wanted, forbidden, algorithm="tarjan",
         bad = next((index[p] for p in requested if index[p] in bad_set), bad_variables[0])
         if suggest:
             result["suggestions"] = suggest_changes(product, index, requested, excluded, algorithm)
-        result["explanation"] = explain_conflict(bad, graph, edge_reason, names)
+        if not with_paths:
+            result["explanation"] = explain_conflict(bad, graph, edge_reason, names)
+            return result
+
+        # якщо один шлях не охоплює всі конфлікти, шукаємо наступний
+        # для деталі, яку ще не виділили. Це потрібно лише у вікні.
+        result["paths"] = []
+        shown = set()
+        for var in [bad] + bad_variables:
+            if var in shown:
+                continue
+            paths = []
+            lines = explain_conflict(var, graph, edge_reason, names, paths)
+            result["paths"].extend(paths)
+            result["explanation"].extend(lines)
+            for path in paths:
+                shown.update(literal // 2 for literal in path)
         return result
 
     forced = [positive(index[part]) for part in requested]
