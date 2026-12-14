@@ -1,16 +1,15 @@
 """Графічний інтерфейс Tkinter для перевірки замовлення."""
+import tkinter as tk
+from tkinter import ttk
+from tkinter.scrolledtext import ScrolledText
 
-from encoding import make_index, negate, negative, positive
-
+from assembly import assemble_order
 
 def model_graph(product):
     """Розкладаємо кожну групу зв'язаних деталей по рядах обходом у ширину."""
     names = product["components"]
-    requires = product.get("requires", {})
-    targets = set()
     edges = []
-    for part, dependencies in requires.items():
-        targets.update(dependencies)
+    for part, dependencies in product.get("requires", {}).items():
         for other in dependencies:
             if part != other:
                 edges.append(("requires", part, other))
@@ -26,7 +25,8 @@ def model_graph(product):
         neighbors[b].append(a)
 
     # Починаємо з деталей, які самі щось потребують. Потім обходимо цикли та решту.
-    starts = [name for name in requires if requires[name] and name not in targets]
+    targets = {b for kind, a, b in edges if kind == "requires"}
+    starts = [a for kind, a, b in edges if kind == "requires" and a not in targets]
     groups = []
     seen = set()
     for start in starts + names:
@@ -51,7 +51,7 @@ def model_graph(product):
     for group in sorted(groups, key=len, reverse=True):
         width = max(map(len, group))
         first = len(rows)
-        while first > 0 and len(rows[first - 1]) + width <= 3:
+        while first > 0 and len(rows[first-1]) + width <= 3:
             first -= 1
         for i, row in enumerate(group, first):
             if i == len(rows):
@@ -61,106 +61,53 @@ def model_graph(product):
 
 
 def conflict_info(product, paths, wanted, forbidden):
-    """Знаходимо, які саме деталі та зв'язки виділити червоним."""
+    """Зі шляхів між літералом і його запереченням дістаємо деталі та правила."""
     names = product["components"]
-    index = make_index(names)
     parts = set()
-    steps = set()
-    for path in paths:
-        for vertex in path:
-            parts.add(names[vertex // 2])
-        for u, v in zip(path, path[1:]):
-            # A -> B і НЕ B -> НЕ A відповідають одному правилу.
-            steps.add((u, v))
-            steps.add((negate(v), negate(u)))
-
     rules = set()
     reasons = []
-    for a, dependencies in product.get("requires", {}).items():
-        for b in dependencies:
-            if (positive(index[a]), positive(index[b])) in steps:
+    bans = []
+    for path in paths:
+        for u, v in zip(path, path[1:]):
+            a, b = names[u // 2], names[v // 2]
+            parts.update((a, b))
+            if u % 2 == v % 2:
+                # Для НЕ B -> НЕ A виділяємо ту саму стрілку A -> B.
+                if u % 2 == 1:
+                    a, b = b, a
                 rules.add(("requires", a, b))
+                continue
 
-    for a, b in product.get("conflicts", []):
-        if (positive(index[a]), negative(index[b])) in steps and ("conflicts", a, b) not in rules:
-            rules.add(("conflicts", a, b))
-            rules.add(("conflicts", b, a))
             if a == b:
-                reasons.append(f'Правило моделі забороняє деталь "{a}".')
-            else:
+                if a in wanted and a in forbidden:
+                    reasons.append(f'Одночасно "Хочу" і "Не хочу" для деталі "{a}".')
+                elif u % 2 == 0 and a in forbidden:
+                    bans.append(a)
+                elif u % 2 == 0:
+                    rules.add(("conflicts", a, a))
+                    reasons.append(f'Правило моделі забороняє деталь "{a}".')
+                elif a not in wanted:
+                    rules.add(("at_least_one", a, a))
+                    reasons.append(f'За правилами моделі деталь "{a}" обов’язкова.')
+                continue
+
+            # Несумісність дає A -> НЕ B, а вимога хоча б однієї деталі - НЕ A -> B.
+            rule = "conflicts" if u % 2 == 0 else "at_least_one"
+            if (rule, b, a) in rules:
+                continue
+            rules.add((rule, a, b))
+            rules.add((rule, b, a))
+            if rule == "conflicts":
                 reasons.append(f'Несумісні деталі "{a}" і "{b}".')
-
-    for a, b in product.get("at_least_one", []):
-        if (negative(index[a]), positive(index[b])) in steps and ("at_least_one", a, b) not in rules:
-            rules.add(("at_least_one", a, b))
-            rules.add(("at_least_one", b, a))
-            if a == b:
-                reasons.append(f"За правилами моделі деталь '{a}' обов'язкова.")
             else:
                 reasons.append(f'Потрібна хоча б одна з деталей "{a}" і "{b}".')
-
-    wanted = set(wanted)
-    for name in forbidden:
-        i = index[name]
-        if (positive(i), negative(i)) in steps:
-            if name in wanted:
-                reasons.append(f'Одночасно "Хочу" і "Не хочу" для деталі "{name}".')
-            else:
-                reasons.append(f'Ви заборонили деталь "{name}", яка потрібна за інших вибраних умов.')
-    return parts, rules, reasons
-
-
-def arrange_graph(graph, rows, nodes, lines):
-    """Після зміни розміру вікна пересуваємо наявні прямокутники і лінії."""
-    columns = max(map(len, rows), default=1)
-    width = max(graph.winfo_width() - 4, columns * 207)
-    height = graph.winfo_height() - 4
-    spacing = max(60, min(105, height // max(1, len(rows))))
-    graph.configure(scrollregion=(0, 0, width, len(rows) * spacing))
-
-    # Половина ширини і висоти прямокутника з назвою деталі.
-    w, h = 92, 21
-    positions = {}
-    for i, row in enumerate(rows):
-        y = i * spacing + spacing // 2
-        for j, name in enumerate(row):
-            x = int((j + 0.5) * width / len(row))
-            positions[name] = (x, y)
-            box, text, label = nodes[name]
-            graph.coords(box, x - w, y - h, x + w, y + h)
-            graph.coords(text, x, y)
-
-    offsets = {}
-    for (rule, a, b), line in lines.items():
-        x, y = positions[a]
-        u, v = positions[b]
-        # Розносимо лінії, якщо між двома деталями є декілька правил.
-        pair = frozenset((a, b))
-        shift = offsets.get(pair, 0)
-        offsets[pair] = shift + 9
-        if y != v:
-            x += shift
-            u += shift
-            dy = h if y < v else -h
-            middle = (y + v) // 2
-            graph.coords(line, x, y + dy, x, middle, u, middle, u, v - dy)
-        elif a == b:
-            x += 3 * shift
-            graph.coords(line, x - 12, y - h, x, y - 37, x + 12, y - h)
-        elif abs(x - u) > 350:
-            graph.coords(line, x, y - h, x, y - 29, u, y - 29, u, y - h)
-        else:
-            dx = w if x < u else -w
-            graph.coords(line, x + dx, y + shift, u - dx, v + shift)
+    for part in bans:
+        reasons.append(f'Ви заборонили деталь "{part}", яка потрібна за інших вибраних умов.')
+    return parts, rules, list(dict.fromkeys(reasons))
 
 
 def run_gui(catalog, algorithm="tarjan"):
     """Збирає вибір у вікні та передає його до assemble_order."""
-    import tkinter as tk
-    from tkinter import ttk
-    from tkinter.scrolledtext import ScrolledText
-
-    from assembly import assemble_order
 
     products = catalog["products"]
     if not products:
@@ -197,6 +144,11 @@ def run_gui(catalog, algorithm="tarjan"):
     canvas.pack(side="left", fill="both", expand=True)
     scrollbar.pack(side="right", fill="y")
 
+    rows, edges = [], []
+    bad_parts, bad_rules, added = set(), set(), set()
+    wanted_vars = {}
+    forbidden_vars = {}
+    labels = {}
     graph_frame = ttk.LabelFrame(frame, text="Загальна схема моделі")
     graph_frame.grid(row=1, column=1, sticky="nsew", padx=(8, 0), pady=8)
     graph_frame.columnconfigure(0, weight=1)
@@ -220,160 +172,173 @@ def run_gui(catalog, algorithm="tarjan"):
     result_box = ScrolledText(frame, height=6, wrap="word", state="disabled",
                               font="TkDefaultFont", padx=8, pady=5)
     result_box.grid(row=4, column=0, columnspan=2, sticky="nsew", pady=6)
+    buttons = []
+    items = {}
 
-    # Галочки в таблиці, схема і кнопки виправлень працюють з тими ж BooleanVar.
-    choices = {"add": {}, "without": {}}
-    nodes = {}
-    lines = {}
-    rows = []
-    fix_vars = []
-    buttons = [ttk.Button(fixes, command=lambda: apply_fix(0)),
-               ttk.Button(fixes, command=lambda: apply_fix(1))]
+    def draw_graph():
+        graph.delete("all")
+        items.clear()
+        width = max(graph.winfo_width() - 4, max(map(len, rows), default=1) * 207)
+        height = graph.winfo_height() - 4
+        spacing = max(60, min(105, height // max(1, len(rows))))
+        graph.configure(scrollregion=(0, 0, width, len(rows) * spacing))
+        dash = {"requires": (), "conflicts": (6, 3), "at_least_one": (2, 3)}
+        positions = {}
+        for i, row in enumerate(rows):
+            for j, name in enumerate(row):
+                x = width * (2 * j + 1) // (2 * len(row))
+                positions[name] = (x, spacing // 2 + spacing * i)
+
+        # Якщо між двома деталями кілька правил, розносимо лінії.
+        offsets = {}
+        for rule, a, b in edges:
+            x, y = positions[a]
+            u, v = positions[b]
+            pair = frozenset((a, b))
+            shift = offsets.get(pair, 0)
+            offsets[pair] = shift + 9
+            if y != v:
+                x += shift
+                u += shift
+                dy = 21 if y < v else -21
+                middle = (y + v) // 2
+                points = (x, y + dy, x, middle, u, middle, u, v - dy)
+            elif a == b:
+                x += 3 * shift
+                points = (x - 12, y - 21, x, y - 37, x + 12, y - 21)
+            elif abs(x - u) > 350:
+                points = (x, y - 21, x, y - 29, u, y - 29, u, y - 21)
+            else:
+                dx = 92 if x < u else -92
+                points = (x + dx, y + shift, u - dx, v + shift)
+            marked = (rule, a, b) in bad_rules
+            color = "firebrick" if marked else "#666666"
+            graph.create_line(*points, fill=color, width=3 if marked else 2, smooth=True,
+                              dash=dash[rule], arrow="last" if rule == "requires" else "none")
+
+        for name, (x, y) in positions.items():
+            fill = "white"
+            if wanted_vars[name].get():
+                fill = "#d9f3d9"
+            elif forbidden_vars[name].get():
+                fill = "#fff0ba"
+            elif name in added:
+                fill = "#dcecff"
+            bad = name in bad_parts
+            border = "firebrick" if bad else "#666666"
+            box = graph.create_rectangle(x-92, y-21, x+92, y+21, fill=fill, outline=border,
+                                         width=3 if bad else 1, tags="part")
+            text = graph.create_text(x, y, text=name, width=180, justify="center",
+                                     font=("TkDefaultFont", 10), tags="part")
+            items[box] = items[text] = name
 
     def toggle(event):
-        # І прямокутник, і напис мають однакову назву деталі.
-        name = graph.gettags("current")[1]
-        field = "add" if event.num == 1 else "without"
-        var = choices[field][name]
+        item = graph.find_withtag("current")[0]
+        name = items[item]
+        var = wanted_vars[name] if event.num == 1 else forbidden_vars[name]
         var.set(not var.get())
         check_order()
 
-    def apply_fix(i):
-        if i < len(fix_vars):
-            fix_vars[i].set(False)
-            check_order()
+    graph.tag_bind("part", "<Button-1>", toggle)
+    graph.tag_bind("part", "<Button-3>", toggle)
+    graph.bind("<Configure>", lambda event: draw_graph())
 
-    def show_fixes(suggestions):
-        fix_vars.clear()
-        for button in buttons:
-            button.pack_forget()
-        fixes.grid_remove()
-        if suggestions:
-            fixes.grid()
-        for i, change in enumerate(suggestions):
-            field = change["remove_from"]
-            name = change["part"]
-            fix_vars.append(choices[field][name])
-            action = "Зняти вимогу" if field == "add" else "Зняти заборону"
-            buttons[i].configure(text=f"F{i+1}: {action} - {name}")
-            buttons[i].pack(side="left", padx=(0, 8), pady=3)
+    def apply_fix(change):
+        name = change["part"]
+        if change["remove_from"] == "add":
+            wanted_vars[name].set(False)
+        else:
+            forbidden_vars[name].set(False)
+        check_order()
 
     def check_order():
-        product = products[product_var.get()]
-        wanted = [name for name, var in choices["add"].items() if var.get()]
-        forbidden = [name for name, var in choices["without"].items() if var.get()]
+        nonlocal bad_parts, bad_rules, added
+        wanted = [name for name, var in wanted_vars.items() if var.get()]
+        forbidden = [name for name, var in forbidden_vars.items() if var.get()]
         result = assemble_order(catalog, product_var.get(), wanted, forbidden, algorithm,
                                 suggest=True, with_paths=True)
+        added = {name for name, reason in result["added"]}
         bad_parts, bad_rules = set(), set()
-        added = dict(result["added"])
-        report = []
+        for button in buttons:
+            button.destroy()
+        buttons.clear()
+        fixes.grid_remove()
         if result["ok"]:
-            show_fixes([])
             total = len(wanted) + len(added)
-            message = f"Можна зібрати. Замовлено: {len(wanted)}, додано: {len(added)}, усього: {total}."
-            status.configure(text=message, foreground="darkgreen")
-            for part in wanted:
-                report.append(f"Замовлено: {part}")
-            for part, reason in added.items():
-                report.append(f"Додано: {part} - {reason}")
-            for part in forbidden:
-                report.append(f"Не встановлювати: {part}")
+            status.configure(text=f"Можна зібрати. Замовлено: {len(wanted)}, додано: {len(added)}, усього: {total}.",
+                             foreground="darkgreen")
         else:
-            info = result["suggestions"]
-            show_fixes(info["changes"])
+            product = products[product_var.get()]
             bad_parts, bad_rules, reasons = conflict_info(product, result["paths"], wanted, forbidden)
-            message = reasons[0] if reasons else "Конфлікт умов."
+            reason = reasons[0] if reasons else "Конфлікт умов."
+            info = result["suggestions"]
             if not info["catalog_ok"]:
-                message = "Правила моделі суперечливі навіть без побажань."
+                reason = "Правила моделі суперечливі навіть без побажань."
             elif not info["changes"]:
-                message += " Однієї зміни недостатньо."
+                reason += " Однієї зміни недостатньо."
             elif len(reasons) > 1:
-                message += " Решта причин наведені нижче."
-            status.configure(text=message, foreground="firebrick")
-            # Читаємо залежності згори вниз, як на схемі.
+                reason += " Решта причин наведені нижче."
+            status.configure(text=reason, foreground="firebrick")
+            if info["changes"]:
+                fixes.grid()
+            for i, change in enumerate(info["changes"], 1):
+                action = "Зняти вимогу" if change["remove_from"] == "add" else "Зняти заборону"
+                button = ttk.Button(fixes, text=f"F{i}: {action} - {change['part']}",
+                                    command=lambda c=change: apply_fix(c))
+                button.pack(side="left", padx=(0, 8), pady=3)
+                buttons.append(button)
+
+        for name, label in labels.items():
+            label.configure(foreground="firebrick" if name in bad_parts else "")
+        draw_graph()
+        result_box.configure(state="normal")
+        result_box.delete("1.0", "end")
+        if result["ok"]:
+            # У підсумку вже є кількість замовлених і доданих деталей.
+            for part in wanted:
+                result_box.insert("end", f"Замовлено: {part}\n")
+            for part, reason in result["added"]:
+                result_box.insert("end", f"Додано: {part} - {reason}\n")
+            for part in forbidden:
+                result_box.insert("end", f"Не встановлювати: {part}\n")
+        else:
+            # Спочатку показуємо звичайні назви, далі обидва шляхи 2-SAT.
             for row in rows:
                 for a in row:
                     for b in product.get("requires", {}).get(a, []):
                         if ("requires", a, b) in bad_rules:
-                            report.append(f"{a} потребує {b}.")
-            report.extend(reasons)
-            report.append("")
-            report.extend(result["explanation"])
-
-        result_box.configure(state="normal")
-        result_box.delete("1.0", "end")
-        result_box.insert("1.0", "\n".join(report))
+                            result_box.insert("end", f"{a} потребує {b}.\n")
+            for reason in reasons:
+                result_box.insert("end", reason + "\n")
+            result_box.insert("end", "\n" + "\n".join(result["explanation"]))
         result_box.configure(state="disabled")
 
-        highlight(added, bad_parts, bad_rules)
-
-    def highlight(added, bad_parts, bad_rules):
-        for name, (box, text, label) in nodes.items():
-            if choices["add"][name].get():
-                color = "#d9f3d9"
-            elif choices["without"][name].get():
-                color = "#fff0ba"
-            elif name in added:
-                color = "#dcecff"
-            else:
-                color = "white"
-            bad = name in bad_parts
-            label.configure(foreground="firebrick" if bad else "")
-            graph.itemconfigure(box, fill=color, outline="firebrick" if bad else "#666666",
-                                width=3 if bad else 1)
-        for edge, line in lines.items():
-            bad = edge in bad_rules
-            graph.itemconfigure(line, fill="firebrick" if bad else "#666666", width=3 if bad else 2)
-
     def show_components(event=None):
-        product = products[product_var.get()]
+        nonlocal rows, edges
         canvas.yview_moveto(0)
         graph.yview_moveto(0)
         graph.xview_moveto(0)
         for child in parts_list.winfo_children():
             child.destroy()
-        graph.delete("all")
-        nodes.clear()
-        lines.clear()
-        for field in choices:
-            choices[field].clear()
-
-        groups, edges = model_graph(product)
-        rows.clear()
-        rows.extend(groups)
-        dash = {"requires": (), "conflicts": (6, 3), "at_least_one": (2, 3)}
-        for rule, a, b in edges:
-            arrow = "last" if rule == "requires" else "none"
-            lines[rule, a, b] = graph.create_line(0, 0, 0, 0, smooth=True, dash=dash[rule], arrow=arrow)
-
+        wanted_vars.clear()
+        forbidden_vars.clear()
+        labels.clear()
+        product = products[product_var.get()]
+        rows, edges = model_graph(product)
         for col, title in enumerate(("Деталь", "Хочу", "Не хочу")):
             ttk.Label(parts_list, text=title).grid(row=0, column=col, padx=8)
-        for i, name in enumerate(product["components"], 1):
-            label = ttk.Label(parts_list, text=name)
-            label.grid(row=i, column=0, sticky="w", padx=8, pady=2)
-            for col, field in enumerate(("add", "without"), 1):
-                var = tk.BooleanVar()
-                choices[field][name] = var
-                ttk.Checkbutton(parts_list, variable=var, command=check_order).grid(row=i, column=col)
-            box = graph.create_rectangle(0, 0, 0, 0, tags=("part", name))
-            text = graph.create_text(0, 0, text=name, width=180, justify="center",
-                                     font=("TkDefaultFont", 10), tags=("part", name))
-            nodes[name] = (box, text, label)
-        arrange_graph(graph, rows, nodes, lines)
+        for row, name in enumerate(product["components"], 1):
+            wanted_vars[name] = tk.BooleanVar()
+            forbidden_vars[name] = tk.BooleanVar()
+            labels[name] = ttk.Label(parts_list, text=name)
+            labels[name].grid(row=row, column=0, sticky="w", padx=8, pady=2)
+            ttk.Checkbutton(parts_list, variable=wanted_vars[name], command=check_order).grid(row=row, column=1)
+            ttk.Checkbutton(parts_list, variable=forbidden_vars[name], command=check_order).grid(row=row, column=2)
         check_order()
 
-    def clear_order():
-        for field in choices.values():
-            for var in field.values():
-                var.set(False)
-        check_order()
-
-    graph.tag_bind("part", "<Button-1>", toggle)
-    graph.tag_bind("part", "<Button-3>", toggle)
-    graph.bind("<Configure>", lambda event: arrange_graph(graph, rows, nodes, lines))
     product_box.bind("<<ComboboxSelected>>", show_components)
-    ttk.Button(frame, text="Очистити", command=clear_order).grid(row=0, column=0, sticky="e")
-    window.bind("<F1>", lambda event: apply_fix(0))
-    window.bind("<F2>", lambda event: apply_fix(1))
+    ttk.Button(frame, text="Очистити", command=show_components).grid(row=0, column=0, sticky="e")
+    window.bind("<F1>", lambda event: buttons[0].invoke() if buttons else None)
+    window.bind("<F2>", lambda event: buttons[1].invoke() if len(buttons) > 1 else None)
     show_components()
     window.mainloop()

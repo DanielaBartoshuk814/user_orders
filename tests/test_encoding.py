@@ -41,3 +41,10 @@ def test_graph_to_dot_is_valid_digraph():
     assert text.startswith("digraph implications {") and text.endswith("}")
     assert '"a" -> "b \\"pro\\"";' in text
     assert '"НЕ b \\"pro\\"" -> "НЕ a";' in text
+
+
+def test_dot_keeps_isolated_vertices_and_duplicate_labels():
+    from graph import graph_to_dot
+    text = graph_to_dot([[], [], [], []], ["A", "НЕ A"])
+    assert text.count("[label=") == 4
+    assert 'v1 [label="НЕ A"]' in text and 'v2 [label="НЕ A"]' in text
