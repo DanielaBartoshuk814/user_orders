@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from assembly import assemble_order, format_result
 from data_io import load_catalog, load_order, validate_catalog, validate_order
@@ -29,6 +30,8 @@ def parse_args(argv=None):
         default="tarjan",
         help="алгоритм пошуку компонент зв'язності (типово tarjan)",
     )
+    parser.add_argument("--suggest", action="store_true",
+                        help="у разі відмови знайти всі варіанти зняття однієї умови")
     parser.add_argument("--list", action="store_true", help="показати моделі та деталі")
     parser.add_argument("--json", action="store_true", help="вивести результат у JSON")
     parser.add_argument(
@@ -111,7 +114,7 @@ def main(argv=None):
             try:
                 from gui import run_gui
 
-                run_gui(catalog)
+                run_gui(catalog, args.algorithm)
             except ImportError as error:
                 raise ValueError(
                     "для графічного інтерфейсу потрібен Tkinter"
@@ -130,12 +133,16 @@ def main(argv=None):
 
     if args.dot is not None:
         try:
+            output = Path(args.dot)
+            if output.exists() and any(output.samefile(src) for src in (args.data, args.order) if src):
+                print_errors(["для --dot вкажіть окремий файл, щоб не перезаписати вхідні дані"])
+                return 2
             export_dot(catalog, product, wanted, forbidden, args.dot)
         except OSError as error:
             print_errors([f"не вдалося записати {args.dot}"])
             return 2
 
-    result = assemble_order(catalog, product, wanted, forbidden, args.algorithm)
+    result = assemble_order(catalog, product, wanted, forbidden, args.algorithm, suggest=args.suggest)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
